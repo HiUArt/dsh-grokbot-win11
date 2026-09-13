@@ -19,7 +19,8 @@ const calls:string[]=[]
   else if(path.endsWith('/access') && opts.method==='POST'){state.approvals=[];data={ok:true}}
   else if(path.startsWith('/approvals/') && opts.method==='POST'){state.approvals=[];data={ok:true}}
   else if(path==='/routines')data={routines:[{id:'r',botId:'coder',prompt:'每日项目检查',schedule:{time:'09:00'},enabled:false}]}
-  else if(path==='/workspace')data={workspace:'/tmp/ui-fixture/workspace',computer:{enabled:false,local:true,vncUrl:null},artifacts:[]}
+  else if(path==='/workspace')data={workspace:'/tmp/ui-fixture/workspace',computer:{enabled:false,local:true,vncUrl:null},artifacts:[],repositories:[{id:'repo-internal',name:'DeepSeekBot 内部项目',status:{configured:true,initialized:true,provider:'gitea',branch:'main',head:'6fa67af',changed:2,remoteUrl:'ssh://git@dell:8421/team/deepseekbot.git'}},{id:'repo-public',name:'同事试用版本',status:{configured:true,initialized:true,provider:'github',branch:'release',head:'a91c210',changed:0,remoteUrl:'https://github.com/team/trial.git'}},{id:'repo-local',name:'界面概念实验',status:{configured:true,initialized:true,provider:'local',branch:'main',head:null,changed:4,remoteUrl:''}}]}
+  else if(path==='/git-services')data={services:[{provider:'gitea',name:'Dell Gitea',baseUrl:'https://gitea.nasforzhaobo.com:18443',owner:'zhaobo',defaultPrivate:true,configured:true,credentialConfigured:true},{provider:'github',name:'GitHub',baseUrl:'https://api.github.com',owner:'',defaultPrivate:true,configured:false,credentialConfigured:false}]}
   else if(path==='/workspace/reveal')data={ok:true}
   else if(path==='/model-catalog')data={catalog:[]}
   else if(path.endsWith('/chat')) {
@@ -39,8 +40,8 @@ const calls:string[]=[]
 }
 
 function App(){
- const [rail,setRail]=React.useState(false)
- return <><div style={{display:'flex',height:'100vh',fontFamily:'system-ui'}}>
+ const narrow=location.search.includes('narrow'),[rail,setRail]=React.useState(narrow)
+ return <><div style={{display:'flex',height:'100vh',fontFamily:'system-ui',width:narrow?375:undefined,overflow:narrow?'hidden':undefined}}>
  <aside style={{width:rail?79:280,flexShrink:0,display:'flex',flexDirection:'column'}}><button onClick={()=>setRail(!rail)} style={{height:32}}>切换窄栏</button><div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}}><GrokbotSidebarCrew/></div></aside>
  <div className="centerCol" style={{flex:1,minWidth:0}}/>
  <GrokbotMainView/>

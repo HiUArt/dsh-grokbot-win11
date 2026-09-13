@@ -1,4 +1,4 @@
-# DeepSeekBot · v0.6.0
+# DeepSeekBot · v0.6.1
 
 正式里程碑版，也可供同事小范围试用。已验证宿主为 macOS arm64 的 DSH Desktop 0.8.2；安装包不附带模型额度、API key、聊天记录或项目数据。
 
@@ -23,7 +23,7 @@
 - **常驻 agent 团队**：在 `crew.json` 里定义若干具名 bot（头像、人格、可配置工作区），DSH 启动即常驻
 - **首页原生存在**：bot 卡片直接出现在 DSH 首页输入区下方，显示实时状态（待命/工作中），点击即聊——不新开窗口
 - **todi-hub 兼容 inbox 协议**：`queue.jsonl` + `<jobId>/job.json` + `reply.md`，与 Grok Bot 的文件驱动方式同构，外部系统（手机、webhook、定时器）投文件即接活
-- **共享本机工作区**：默认使用插件状态目录下的共享 workspace（`<stateDir>/workspace`，个人子目录 `agents/<botId>`），bot 可覆盖为独立工作区；后台任务在按 (会话,bot) 隔离的 DSH 会话中执行
+- **项目级 Git 工作区**：新项目在 `<stateDir>/workspaces/<projectId>/repo` 初始化独立本地 Git；Computer 可连接 Dell Gitea 或 GitHub，之后幕僚长能按用户要求创建或复用远端仓库并绑定项目；旧项目和普通私聊继续兼容共享 workspace
 
 ## 安装
 
@@ -36,7 +36,7 @@ dsh plugin --profile web add github:nescafe2009/dsh-grokbot
 
 重启 DSH 后，从团队侧栏进入幕僚长、成员私聊或项目群聊。
 
-当前版本：**v0.6.0**。固定版本可从 [GitHub Releases](https://github.com/nescafe2009/dsh-grokbot/releases/tag/v0.6.0) 下载 `dsh-grokbot-0.6.0.tgz`，使用 `dsh plugin --profile web add /路径/dsh-grokbot-0.6.0.tgz` 安装。升级前请备份插件状态目录；升级不删除会话与项目文件。
+当前版本：**v0.6.1**。固定版本可从 [GitHub Releases](https://github.com/nescafe2009/dsh-grokbot/releases/tag/v0.6.1) 下载 `dsh-grokbot-0.6.1.tgz`，使用 `dsh plugin --profile web add /路径/dsh-grokbot-0.6.1.tgz` 安装。升级前请备份插件状态目录；升级不删除会话与项目文件。
 
 ## 配置
 
@@ -129,7 +129,9 @@ MIT
 
 ## 预置角色
 
-角色库包含架构师、QA、鸿蒙、macOS、Windows 及原有通用专业角色。姓名、职位、专业规范与用户补充职责分别管理；私聊、群聊和派工使用同一份当前身份。现有成员按职位兼容，无需重新创建。可直接让幕僚长调整成员职责。来源、许可、映射与兼容规则见 [角色设计与来源](docs/role-sources.md)。
+角色库包含 UX/UI、前端体验、后端、安全与隐私、iOS、Android、架构、QA、鸿蒙、macOS、Windows 及原有通用专业角色。姓名、职位、专业规范与用户补充职责分别管理；私聊、群聊和派工使用同一份当前身份。现有成员按职位兼容，无需重新创建。可直接让幕僚长调整成员职责。来源、许可、映射与兼容规则见 [角色设计与来源](docs/role-sources.md)。
+
+项目版本管理见 [项目工作区与 Git](docs/git-workspaces.md)。本地 Git 是统一底座；Computer 的“版本库”页连接 Dell Gitea 或 GitHub，并展示分支、提交、未提交改动和主远端状态；具体项目仍通过与幕僚长对话管理。
 
 ### 项目复盘与成长
 

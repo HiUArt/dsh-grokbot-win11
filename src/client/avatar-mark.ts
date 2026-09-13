@@ -11,6 +11,7 @@ const shapes = [
 const roles: Record<string, [number, number]> = {
   chief:[0,0], coder:[1,2], researcher:[4,1], writer:[3,0], analyst:[5,4],
   pm:[7,3], ops:[6,3], translator:[1,5], secretary:[3,1], reviewer:[2,1],
+  ux:[3,5], frontend:[2,2], backend:[1,4], ios:[4,0], android:[0,5], security:[5,1],
   blank:[5,0], 'kw-shield':[5,4], 'kw-scales':[6,3], 'kw-book':[0,4],
   'kw-gear':[1,2], 'kw-note':[3,0], 'kw-flame':[7,2],
 }

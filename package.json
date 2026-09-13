@@ -1,6 +1,6 @@
 {
   "name": "dsh-grokbot",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "DeepSeekBot: persistent agent teams, project workflows, context governance and evidence-based retrospectives for DSH",
   "keywords": [
     "deepseek",

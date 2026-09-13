@@ -55,3 +55,11 @@ test('QA follows evidence and preserves blocked/untested outcomes rather than fo
  assert.match(prompt,/通过、失败、阻塞、未测/);assert.match(prompt,/不预设首轮必失败/)
  assert.match(prompt,/技术测试结论不能替代用户最终验收/)
 })
+test('product delivery has explicit design, implementation, platform and security specialists',()=>{
+ for(const id of ['ux','frontend','backend','ios','android','security'])assert.ok(ROLE_PROFILES[id],id)
+ assert.equal(resolveRole({id:'u',title:'UX/UI 设计师'}),'ux')
+ assert.equal(resolveRole({id:'f',title:'React 前端工程师'}),'frontend')
+ assert.equal(resolveRole({id:'s',title:'安全与隐私工程师'}),'security')
+ assert.match(roleInstructions('ux'),/实际运行界面做设计复核/)
+ assert.match(roleInstructions('frontend'),/减少动态效果/)
+})

@@ -1,16 +1,16 @@
 # 安装、升级与回退
 
-适用 DeepSeekBot 0.6.0。本插件不是独立应用；本版验证宿主为 DSH Desktop 0.8.2 / macOS arm64（内置 `dsh-base`、`dsh-web-app` 0.1.2-rc.1）。Windows、Linux和其他宿主版本尚未完成本版实机验收。源码构建需要 Node.js 22+ 和 pnpm；安装预编译包无需构建。
+适用 DeepSeekBot 0.6.1。本插件不是独立应用；本版验证宿主为 DSH Desktop 0.8.2 / macOS arm64（内置 `dsh-base`、`dsh-web-app` 0.1.2-rc.1）。Windows、Linux和其他宿主版本尚未完成本版实机验收。源码构建需要 Node.js 22+ 和 pnpm；安装预编译包无需构建。
 
 ## 安装
 
 1. 安装DSH，在宿主配置自己的模型服务和API key，确认普通对话成功。插件不附带额度或凭据。
-2. 从GitHub Release下载 `dsh-grokbot-0.6.0.tgz`、`SHA256SUMS`，放在同一目录。
+2. 从GitHub Release下载 `dsh-grokbot-0.6.1.tgz`、`SHA256SUMS`，放在同一目录。
 3. 在下载目录运行：
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile web add ./dsh-grokbot-0.6.0.tgz
+dsh plugin --profile web add ./dsh-grokbot-0.6.1.tgz
 ```
 
 若找不到dsh，先配置宿主CLI并运行 `dsh plugin --help`；不要在未知运行时目录执行npm install。使用其他profile时替换web参数。

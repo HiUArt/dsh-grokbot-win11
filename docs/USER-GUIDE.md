@@ -1,6 +1,6 @@
 # DeepSeekBot 试用手册
 
-版本0.6.0；包名仍为dsh-grokbot。本项目与DeepSeek官方无隶属关系。先读[安装说明](INSTALL.md)。
+版本0.6.1；包名仍为dsh-grokbot。本项目与DeepSeek官方无隶属关系。先读[安装说明](INSTALL.md)。
 
 ## 开始一个小项目
 

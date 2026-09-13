@@ -63,6 +63,35 @@ test('Computer archive navigation reveals files and original chat without lifecy
   assert.ok(host.querySelector('[aria-label="搜索归档项目"]'))
  }finally{await act(async()=>root.unmount());host.remove()}
 })
+test('Computer repository view separates service connections from conversation-managed projects',async()=>{
+ const {ArchiveComputer}=await import(await import('./ctb-path.mjs').then(m=>m.CTB_DIR+'/test-entry.mjs'))
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const opened=[]
+ const api=async path=>path==='/git-services'?{services:[{provider:'gitea',name:'Dell Gitea',baseUrl:'https://gitea.example',owner:'team',defaultPrivate:true,configured:true,credentialConfigured:true},{provider:'github',name:'GitHub',baseUrl:'https://api.github.com',owner:'',defaultPrivate:true,configured:false,credentialConfigured:false}]}:{workspace:'/workspace',computer:{vncUrl:null},artifacts:[],archive:{warnings:[],projects:[]},repositories:[{id:'p1',name:'内部应用',status:{configured:true,initialized:true,provider:'gitea',branch:'main',head:'abc1234',changed:2,remoteUrl:'ssh://git@dell:8421/team/app.git'}},{id:'p2',name:'新实验',status:{configured:false}}]}
+ try{
+  await act(async()=>root.render(React.createElement(ArchiveComputer,{api,onConversation:id=>opened.push(id)})))
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('版本库')).click())
+  assert.match(host.textContent,/Dell Gitea/);assert.match(host.textContent,/main · abc1234 · 2 个未提交改动/)
+  assert.match(host.textContent,/服务连接/);assert.match(host.textContent,/已连接 · team/);assert.match(host.textContent,/由幕僚长管理/)
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='查看项目').click())
+  assert.deepEqual(opened,['p1'])
+ }finally{await act(async()=>root.unmount());host.remove()}
+})
+test('Git service menu submits token once and never renders the saved value',async()=>{
+ const {ArchiveComputer}=await import(await import('./ctb-path.mjs').then(m=>m.CTB_DIR+'/test-entry.mjs'))
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const calls=[]
+ let connected=false
+ const api=async(path,init)=>{calls.push({path,init});if(path==='/git-services')return {services:[{provider:'gitea',name:'Dell Gitea',baseUrl:'https://gitea.example',owner:'',defaultPrivate:true,configured:connected,credentialConfigured:connected},{provider:'github',name:'GitHub',baseUrl:'https://api.github.com',owner:'',defaultPrivate:true,configured:false,credentialConfigured:false}]};if(path==='/git-services/gitea'&&init?.method==='PUT'){connected=true;return {ok:true}};if(path==='/git-services/gitea'&&init?.method==='POST')return {ok:true,account:'alice'};return {workspace:'/workspace',computer:{vncUrl:null},artifacts:[],archive:{warnings:[],projects:[]},repositories:[]}}
+ try{
+  await act(async()=>root.render(React.createElement(ArchiveComputer,{api,onConversation(){}})))
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('版本库')).click())
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='连接').click())
+  const token=host.querySelector('input[type=password]'),setter=Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set
+  await act(async()=>{setter.call(token,'super-secret-token');token.dispatchEvent(new win.Event('input',{bubbles:true}))})
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='保存并验证').click())
+  const body=JSON.parse(calls.find(c=>c.path==='/git-services/gitea'&&c.init?.method==='PUT').init.body)
+  assert.equal(body.token,'super-secret-token');assert.doesNotMatch(host.textContent,/super-secret-token/);assert.match(host.textContent,/连接成功 · alice/)
+ }finally{await act(async()=>root.unmount());host.remove()}
+})
 test('execution timeline pairs tool input/output and keeps visible progress separate',async()=>{
  const {ExecutionTimeline}=await import(await import('./ctb-path.mjs').then(m=>m.CTB_DIR+'/test-entry.mjs'))
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)

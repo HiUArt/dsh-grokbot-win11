@@ -10,8 +10,9 @@ test('real plugin routes and native prompt hook share roles across cached DM, gr
  const root=await mkdtemp(join(tmpdir(),'role-integration-'))
  await mkdir(join(root,'workspace'))
  await writeFile(join(root,'crew.json'),JSON.stringify({bots:[{id:'chief',name:'幕僚长'},{id:'lin',name:'林一舟',title:'架构师 / 技术负责人',persona:''}]}))
- const disposers=[],hooks=new Map(),created=[];let route
- const ctx={effect(fn){const d=fn();if(typeof d==='function')disposers.push(d)},on(name,fn){hooks.set(name,fn);return()=>{}},logger:{info(){},warn(){},error(){}},webServer:{register(r){route=r;return()=>{}}},agentDefaultModel:{currentSelection:()=>null},llm:{listProviders:async()=>[],listModels:async()=>[]},agents:{}}
+ const disposers=[],hooks=new Map(),created=[],credentialRecords=new Map();let route
+ const credentials={async describeRecord(key){return {configured:credentialRecords.has(key),writable:true}},async readRecord(key){return credentialRecords.get(key)},async modifyRecord(key,change){credentialRecords.set(key,await change(credentialRecords.get(key)))},async deleteRecord(key){credentialRecords.delete(key)}}
+ const ctx={effect(fn){const d=fn();if(typeof d==='function')disposers.push(d)},on(name,fn){hooks.set(name,fn);return()=>{}},logger:{info(){},warn(){},error(){}},webServer:{register(r){route=r;return()=>{}}},agentDefaultModel:{currentSelection:()=>null},llm:{listProviders:async()=>[],listModels:async()=>[]},agents:{},credentials}
  ctx.agents.create=async base=>{
   const sections=[],tools=new Map();await base.setup({systemPrompt:{section:s=>sections.push(s)},tools:{register:t=>tools.set(t.name,t)}})
   const session={id:base.sessionId,seq:0,events:[]};let pending=false
@@ -29,6 +30,8 @@ test('real plugin routes and native prompt hook share roles across cached DM, gr
  const identity=e=>e.assembled.sections.find(s=>s.name==='grokbot:identity').text
  try {
   await api('/health')
+  const configured=await api('/git-services/gitea',{baseUrl:'https://gitea.example.test',owner:'team',token:'private-token'},'PUT');assert.equal(configured.service.credentialConfigured,true)
+  const serviceList=await api('/git-services');assert.equal(serviceList.services.find(s=>s.provider==='gitea').owner,'team');assert.doesNotMatch(JSON.stringify(serviceList),/private-token/)
   await api('/bots/lin/chat',{text:'你的角色是什么'})
   const dm=created.find(e=>e.assembled?.sections.some(s=>s.text.includes('姓名：林一舟')))
   assert.match(identity(dm),/接口契约/)
@@ -56,6 +59,14 @@ test('real plugin routes and native prompt hook share roles across cached DM, gr
   const state=await api('/state');assert.equal(state.bots.find(b=>b.id===member.id).roleTemplate,'harmony')
   const project=JSON.parse(await chief.tools.get('team_setup_project').execute({group_name:'角色验证群',members:[{name:'架构甲',role:'架构师',templateId:'architect',persona:'只设计接口'},{name:'测试甲',role:'测试工程师',templateId:'qa'}]}))
   assert.ok(project.group,JSON.stringify(project))
+  assert.ok(project.roleCoverage.missing.some(r=>r.id==='coder'))
+  const recommended=JSON.parse(await chief.tools.get('team_recommend_roles').execute({project_summary:'做一个高端 React 管理界面，包含登录和权限'}))
+  for(const id of ['ux','frontend','security','qa'])assert.ok(recommended.roles.some(r=>r.id===id),id)
+  const localRepo=JSON.parse(await chief.tools.get('team_project_repository').execute({action:'status',project_id:project.group.id}))
+  assert.equal(localRepo.status.provider,'local');assert.equal(localRepo.status.initialized,true)
+  const giteaRepo=JSON.parse(await chief.tools.get('team_project_repository').execute({action:'configure',project_id:project.group.id,provider:'gitea',remote_url:'ssh://git@dell:8421/team/role.git'}))
+  assert.equal(giteaRepo.status.provider,'gitea')
+  const workspace=await api('/workspace');assert.equal(workspace.repositories.find(r=>r.id===project.group.id).status.remoteUrl,'ssh://git@dell:8421/team/role.git')
   const again=JSON.parse(await chief.tools.get('team_create_group').execute({name:'角色验证群',members:['架构甲','测试甲','鸿蒙成员']}))
   assert.equal(again.id,project.group.id);assert.equal(again.existing,true)
   const setupRequest={group_name:'角色验证群',members:[{name:'架构甲',role:'架构师',task:'准备接口说明',deliverable:'接口说明',acceptance:'包含输入输出'}]}

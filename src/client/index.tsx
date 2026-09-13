@@ -589,7 +589,7 @@ export function BotForm(props: {
   const [persona, setPersona] = useState('')
   const [profileLoaded,setProfileLoaded]=useState(!initial)
   const [roleTemplate,setRoleTemplate]=useState(initial?.roleTemplate||'')
-  const [roleOptions,setRoleOptions]=useState<{id:string;title:string}[]>([])
+  const [roleOptions,setRoleOptions]=useState<{id:string;title:string;category?:string}[]>([])
   useEffect(()=>{
     let alive=true
     void api('/bot-templates').then(r=>{if(alive)setRoleOptions(Array.isArray(r)?r:r.templates||[])}).catch(()=>{})
@@ -646,7 +646,7 @@ export function BotForm(props: {
       <label>职位</label>
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="头衔，如：检索与情报专家" aria-label="头衔" />
       <label>专业角色模板</label>
-      <select aria-label="专业角色模板" value={roleTemplate} disabled={initial?.id==='chief'} onChange={e=>setRoleTemplate(e.target.value)}><option value="">按职位识别</option>{roleOptions.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select>
+      <select aria-label="专业角色模板" value={roleTemplate} disabled={initial?.id==='chief'} onChange={e=>setRoleTemplate(e.target.value)}><option value="">按职位识别</option>{['产品与设计','研发','质量与安全','协作与运营'].map(category=><optgroup key={category} label={category}>{roleOptions.filter(r=>(r.category||'协作与运营')===category).map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</optgroup>)}</select>
       <label>补充职责</label>
       <textarea value={persona} onChange={(e) => setPersona(e.target.value)} placeholder={initial ? '补充预置职责与工作偏好；清空后恢复预置职责' : '职责与持久规则：它负责什么、怎么做事、安全边界'} aria-label="职责" />
       <button type="button" className="grokbot-form__cancel" style={{ alignSelf: 'flex-start' }} onClick={() => setAdvanced((v) => !v)}>{advanced ? '收起高级设置' : '高级设置（模型）'}</button>

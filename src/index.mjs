@@ -9,6 +9,9 @@ import {assertArchiveRequest,CONTINUITY_RULES} from './project-continuity.mjs'
 import {RETRO_RULES,retrospectiveEvidence,readRetrospectives,publishRetrospective,updateLearning,growthOf,learningPrompt,renderRetrospective} from './retrospective.mjs'
 import {captureScreenshot,importScreenshot} from './screenshots.mjs'
 import {exactMember, prepareTeam, setupJobId, teamName} from './team-setup.mjs'
+import {recommendRoles} from './team-recommendation.mjs'
+import {GIT_PROVIDERS,configureProjectRepository,listProjectRepositories,publishProjectRepository,readRepositoryConfig,repositoryStatus} from './project-git.mjs'
+import {credentialAdapter,listGitServices,configureGitService,removeGitService,testGitService,createRemoteRepository} from './git-services.mjs'
 import { archiveLibrary } from './archive-library.mjs'
 import { ROLE_PROFILES, resolveRole } from './roles.mjs'
 import { customPersona, rolePrompt, refreshIdentity } from './role-prompt.mjs'
@@ -191,6 +194,7 @@ export function isCancelStopReason(stopReason) {
 export function apply(ctx, config = {}) {
   const stateDir = resolve(String(config.stateDir || join(process.cwd(), '.dsh-grokbot')))
   const inboxRoot = resolve(String(config.inboxDir || join(stateDir, 'inbox')))
+  const gitSecrets=credentialAdapter(()=>ctx.get?.('credentials')||ctx.credentials)
   async function enqueueJob(root,job){return withActiveProject(stateDir,job.conversationId,async()=>{
     if(job.jobId){
       const queued=(await readFile(join(root,'queue.jsonl'),'utf8').catch(e=>{if(e.code==='ENOENT')return '';throw e})).split('\n').filter(Boolean).map(line=>JSON.parse(line))
@@ -673,10 +677,11 @@ export function apply(ctx, config = {}) {
         output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
         async execute(params) {
           const taskConvKey = `${conversationId || bot.id}:${bot.id}`
+          const projectRepo=conversationId?await readRepositoryConfig(stateDir,conversationId):null
           const task = await createTask(stateDir, {
             conversationId: conversationId || null,
             ownerBotId: bot.id,
-            workspace: botWorkspace(stateDir, bot),
+            workspace: projectRepo?.workspace || botWorkspace(stateDir, bot),
             title: params?.title,
           })
           // 首做即建 user run（此前只在续改回合建 run，首回合产物无 run 归属）；
@@ -1042,6 +1047,7 @@ export function apply(ctx, config = {}) {
     await persistCrew()
     for(const member of prepared.members){await seedBotMemory(member.bot);await ensureDmConversation(member.bot)}
     await bindProjectOrigin(stateDir,prepared.room.id,params.originId)
+    if(!await readRepositoryConfig(stateDir,prepared.room.id))await configureProjectRepository(stateDir,prepared.room.id,{provider:'local'}).catch(error=>ctx.logger?.warn?.(`项目本地 Git 初始化失败（${prepared.room.id}）：${safeError(error)}`))
     if(!prepared.existing)await appendRoomMsg(prepared.room.id,{role:'system',text:'Group created by 幕僚长'})
     return prepared
   }
@@ -1069,6 +1075,34 @@ export function apply(ctx, config = {}) {
         output,
         async execute() {
           return projectResultJSON({ members: crewState.crew.bots.map((b) => ({ id: b.id, name: b.name, title: b.title, roleTemplate: resolveRole(b), responsibilities: ROLE_PROFILES[resolveRole(b)]?.mission || b.persona || '', status: botState(b.id)?.status || 'idle' })) })
+        },
+      },
+      {
+        name:'team_recommend_roles',
+        description:'在建立或调整项目团队前，根据完整目标检查角色覆盖。界面项目必须保留 UX/UI 设计、体验实现和独立 QA；安全、平台、后端和部署按实际需求加入。结果是建议，不会自动招聘。',
+        parameters:{type:'object',properties:{project_summary:{type:'string',description:'用户目标、平台、界面、数据、安全和发布范围的摘要'},max_members:{type:'integer',minimum:2,maximum:6}},required:['project_summary'],additionalProperties:false},output,
+        async execute(params){if(bot.id!=='chief')return projectResultJSON({ok:false,error:'只有幕僚长负责项目组队'});return projectResultJSON({ok:true,...recommendRoles(params.project_summary,{max:params.max_members||6})})},
+      },
+      {
+        name:'team_project_repository',
+        description:'查看、配置或发布项目 Git 仓库。本地 Git 是底座；可选择 local、gitea、github 或 existing 主远端。create_remote 只允许在当前用户对话明确要求时执行，会幂等创建或复用仓库，使用 DSH 凭据服务通过 HTTPS 安全完成提交、推送和远端校验；令牌不会进入对话或远端 URL。不会强推、合并或发布 Release。',
+        parameters:{type:'object',properties:{project_id:{type:'string',description:'项目群 ID；省略时使用当前项目群'},action:{type:'string',enum:['status','configure','create_remote']},provider:{type:'string',enum:['local','gitea','github','existing']},remote_url:{type:'string'},default_branch:{type:'string'},repository_name:{type:'string'},owner:{type:'string'},description:{type:'string'},private:{type:'boolean'},commit_message:{type:'string',maxLength:200}},required:['action'],additionalProperties:false},output,
+        async execute(params){
+          if(bot.id!=='chief')return projectResultJSON({ok:false,error:'只有幕僚长负责项目仓库配置'})
+          try{const room=managementRoom(crewState.crew,bot.id,conversationId,params.project_id),id=params.project_id||room?.id;if(!id||!crewState.crew.conversations?.some(c=>c.id===id&&c.memberBotIds.length>1))throw Error('请指定有效项目群')
+            if(params.action==='status')return projectResultJSON({ok:true,status:await repositoryStatus(await readRepositoryConfig(stateDir,id))})
+            if(params.action==='create_remote'){
+              const current=activeTurnCtx.get(`${conversationId||bot.id}:${bot.id}`)
+              if(!current?.lifecycleControl)throw Error('创建远端仓库必须来自当前用户对话，后台协调不能自行创建')
+              if(!['gitea','github'].includes(params.provider))throw Error('创建远端仓库请选择 gitea 或 github')
+              if(!params.repository_name) throw new Error('创建远端仓库时必须提供 repository_name（仅限英文、数字、点、横线或下划线）')
+              const remote=await createRemoteRepository(stateDir,gitSecrets,{provider:params.provider,name:params.repository_name,owner:params.owner,description:params.description,private:params.private,projectId:id})
+              await configureProjectRepository(stateDir,id,{provider:params.provider,remoteUrl:remote.remoteUrl,defaultBranch:params.default_branch})
+              const published=await publishProjectRepository(stateDir,id,{token:await gitSecrets.get(params.provider),username:params.provider==='github'?'x-access-token':remote.account,commitMessage:params.commit_message||`Initialize ${remote.name}`})
+              return projectResultJSON({ok:true,remote,published,status:published.status,note:`${remote.reused?'已复用':'已创建'} ${remote.name}，已通过 DSH 凭据服务提交、推送并校验 ${published.branch}。`})
+            }
+            return projectResultJSON({ok:true,status:await configureProjectRepository(stateDir,id,{provider:params.provider||'local',remoteUrl:params.remote_url,defaultBranch:params.default_branch})})
+          }catch(error){return projectResultJSON({ok:false,error:safeError(error)})}
         },
       },
       {
@@ -1424,7 +1458,7 @@ export function apply(ctx, config = {}) {
       },
       {
         name: 'team_setup_project',
-        description: '查找或创建项目团队并派发初始任务：优先复用已有同名成员，同名未归档群补齐成员，相同初始派工只入队一次。members 应列出完整团队，只有当前就绪阶段填写 task；成员不全时补齐原群，禁止重建后重复派发。 派发建议：有依赖关系的工作分阶段（如 美术→工程→测试）只派第一阶段，成员交付会自动回流群里并唤醒你协调派发下游；无依赖的可同时派。',
+        description: '查找或创建项目团队并派发初始任务。建立团队前先调用 team_recommend_roles；本工具会再次检查职责缺口并返回 roleCoverage。优先复用已有同名成员，同名未归档群补齐成员，相同初始派工只入队一次。members 应列出完整团队，只有当前就绪阶段填写 task；成员不全时补齐原群，禁止重建后重复派发。有依赖关系的工作分阶段，只派第一阶段；无依赖的可同时派。',
         parameters: {
           type: 'object',
           properties: {
@@ -1454,7 +1488,11 @@ export function apply(ctx, config = {}) {
         async execute(params) {
           if (bot.id !== 'chief') return 'Only chief can setup projects'
           return serializeTeamMutation(async()=>{
-            const results={created:[],group:null,tasks:[]}
+            const summary=[params.group_name,...(params.members||[]).flatMap(m=>[m.role,m.persona,m.task,m.deliverable,m.acceptance])].filter(Boolean).join('\n')
+            const recommended=recommendRoles(summary,{max:6})
+            const selected=new Set((params.members||[]).map(m=>m.templateId||resolveRole({id:'candidate',title:m.role,roleTemplate:''})))
+            const missing=recommended.roles.filter(r=>!selected.has(r.id))
+            const results={created:[],group:null,tasks:[],roleCoverage:{recommended:recommended.roles,missing,warnings:recommended.warnings}}
             try {
               if(!Array.isArray(params.members)||params.members.some(m=>m.task&&![m.task,m.deliverable,m.acceptance].every(v=>typeof v==='string'&&v.trim()&&v.length<=12000)))throw Error('初始任务必须包含单一产物 deliverable 和验收标准 acceptance')
               const prepared=await ensureTeam({name:params.group_name,members:params.members,actorId:bot.id,createMembers:true,originId:conversationId||bot.id})
@@ -1467,7 +1505,7 @@ export function apply(ctx, config = {}) {
                 results.tasks.push({to:member.name,jobId:job.jobId,existing:job.reused===true})
               }
               void scan()
-              return projectResultJSON({...results,ok:true,note:'团队已就绪；已有成员、项目群及相同初始派工会复用。补成员无需重建群，后续阶段只派新工作。'})
+              return projectResultJSON({...results,ok:true,note:'团队已就绪；已有成员、项目群及相同初始派工会复用。补成员无需重建群，后续阶段只派新工作。'+(missing.length?` 当前仍缺少：${missing.map(r=>r.id).join('、')}；幕僚长应补齐后再推进对应阶段。`:' 职责覆盖检查通过。')})
             }catch(error){return projectResultJSON({...results,ok:false,error:safeError(error),note:results.group?'团队已保存；已返回的派工仍有效，不要重建。可重试同一请求接续未完成步骤。':'预检未通过，未创建部分团队'})}
           })
 
@@ -1485,7 +1523,7 @@ export function apply(ctx, config = {}) {
         ? ['computer_* 工具指向可选的团队共享电脑（Linux VM 配件）：用于无头构建、长时任务、托管可试玩的 HTML（computer_preview 会在配件浏览器打开，用户经「电脑」视图观看/接管）。日常编码优先用本地工具，不要绕道配件。']
         : []),
       ...(bot.id === 'chief'
-        ? [CONTINUITY_RULES,RETRO_RULES,CHIEF_COMMUNICATION_RULES, '你是幕僚长，负责处理用户需求并协调成员。复杂工作分给合适成员；成员交付后先核实结果，再按用户已授权的阶段决定后续工作。']
+        ? [CONTINUITY_RULES,RETRO_RULES,CHIEF_COMMUNICATION_RULES, '你是幕僚长，负责处理用户需求并协调成员。建立或调整工程项目团队前必须调用 team_recommend_roles，并处理 team_setup_project 返回的 roleCoverage 缺口。界面项目保留 UX/UI 设计、体验实现和独立 QA；涉及登录、权限、隐私或公网时保留安全审查。复杂工作分给合适成员；成员交付后先核实结果，再按用户已授权的阶段决定后续工作。']
         : []),
       '只汇报真实完成的操作，不要把工具调用伪装成普通文本。',
       '消息支持 Markdown（标题/列表/代码块/链接）。想让用户快捷选择时，在回复最后一行单独写 [[选项1|选项2|选项3]]，会被渲染成可点击按钮。',
@@ -1972,7 +2010,7 @@ export function apply(ctx, config = {}) {
 
   const ROLE_TEMPLATES = new Map([
     ...BOT_TEMPLATES.filter(t => !t.blank && t.id !== 'chief').map(t => [t.title.split(' · ')[0], t.id]),
-    ['工程师', 'coder'], ['调研员', 'researcher'], ['写作官', 'writer'], ['数据分析师', 'analyst'],
+    ['工程师', 'coder'], ['UX/UI 设计师','ux'], ['前端体验工程师','frontend'], ['后端工程师','backend'], ['iOS 工程师','ios'], ['Android 工程师','android'], ['安全与隐私工程师','security'], ['调研员', 'researcher'], ['写作官', 'writer'], ['数据分析师', 'analyst'],
     ['架构师', 'architect'], ['测试工程师', 'qa'], ['鸿蒙工程师', 'harmony'], ['macOS 工程师', 'macos'], ['Windows 工程师', 'windows'],
     ['产品经理', 'pm'], ['秘书', 'secretary'], ['运维官', 'ops'], ['翻译官', 'translator'], ['审核官', 'reviewer'],
   ])
@@ -2002,7 +2040,7 @@ export function apply(ctx, config = {}) {
         return { reply: '好，跳过设置。我先用默认身份干活，随时可以让我调整角色或名字。' }
       }
       if (clean === '更多角色') {
-        return { reply: '其余角色：\n\n[[架构师|测试工程师|鸿蒙工程师|macOS 工程师|Windows 工程师|运维官|翻译官|审核官]]\n\n也可以直接描述你想让我做什么。' }
+        return { reply: '更多角色：\n\n[[UX/UI 设计师|前端体验工程师|后端工程师|iOS 工程师|Android 工程师|安全与隐私工程师|架构师|测试工程师|鸿蒙工程师|macOS 工程师|Windows 工程师|运维官|翻译官|审核官]]\n\n也可以直接描述你想让我做什么。' }
       }
       const templateId = ROLE_TEMPLATES.get(clean)
       if (!templateId) return null // 非角色文本走模型自由对话
@@ -2623,7 +2661,8 @@ export function apply(ctx, config = {}) {
     }
     // 统一执行锁：任务 → bot → workspace；锁内重读校验（排队期间成员/会话/任务可能变化）
     // workspace 在参数求值前取好（避免 getTask 异步读文件造成锁获取顺序反转）
-    const execTaskWs = jobTaskIdPre ? (await getTask(stateDir, jobTaskIdPre).catch(() => null))?.workspace || null : null
+    const projectRepoWs=job.conversationId?(await readRepositoryConfig(stateDir,job.conversationId))?.workspace||null:null
+    const execTaskWs = jobTaskIdPre ? (await getTask(stateDir, jobTaskIdPre).catch(() => null))?.workspace || projectRepoWs : projectRepoWs
     const rawWs = execTaskWs || botWorkspace(stateDir, bot)
     const execWs = await realpath(rawWs).catch(() => rawWs)
     await runExclusively(
@@ -2764,7 +2803,7 @@ export function apply(ctx, config = {}) {
         handoffPreamble = `【接力交接】${ho.fromBotName || '队友'} 把这项工作交给你继续。${artBlock}${task ? `\n【任务】${task.title}（taskId=${task.id}；任务工作区根目录：${task.workspace || botWorkspace(stateDir, bot)}——读写与交付都以它为根）` : ''}\n交接摘要：${promptText}`
       }
       const jobTask = jobTaskId ? await getTask(stateDir, jobTaskId).catch(() => null) : null
-      const jobTaskWs = jobTask?.workspace || null
+      const jobTaskWs = jobTask?.workspace || (job.conversationId?(await readRepositoryConfig(stateDir,job.conversationId))?.workspace||null:null)
       setTurnCtx(convKey4Job, { taskId: jobTaskId, runId: hoRunId, conversationId: job.conversationId || null, taskWorkspace: jobTaskWs, executorKind: 'job', executorJobId: job.jobId })
       if (hoRunId) {
         state.currentRunId = hoRunId
@@ -3593,12 +3632,41 @@ export function apply(ctx, config = {}) {
           } catch { /* 无成果目录 */ }
           artifacts.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
           const comp = await loadComputerConfig()
+          const projectRefs=(crewState.crew.conversations||[]).filter(c=>c.memberBotIds.length>1).map(c=>({id:c.id,name:c.name}))
           respond(res, 200, {
             workspace: join(stateDir, 'workspace'),
             computer: { enabled: comp?.enabled === true, local: comp?.local === true, vncUrl: typeof comp?.vncUrl === 'string' ? comp.vncUrl : null },
             artifacts: artifacts.slice(0, 12),
             archive: await archiveLibrary(stateDir, crewState.crew),
+            repositories: await listProjectRepositories(stateDir,projectRefs),
           }); return
+        }
+        if(method==='GET'&&suffix==='/git-services'){respond(res,200,{services:await listGitServices(stateDir,gitSecrets)});return}
+        const gitServiceMatch=/^\/git-services\/(gitea|github)$/.exec(suffix)
+        if(gitServiceMatch){
+          const provider=gitServiceMatch[1]
+          if(method==='PUT'){
+            const body=await readJsonBody(req)
+            try{respond(res,200,{ok:true,service:await configureGitService(stateDir,gitSecrets,provider,body)});return}catch(error){throw new HttpError(400,safeError(error))}
+          }
+          if(method==='POST'){
+            try{respond(res,200,await testGitService(stateDir,gitSecrets,provider));return}catch(error){throw new HttpError(409,safeError(error))}
+          }
+          if(method==='DELETE'){
+            try{respond(res,200,await removeGitService(stateDir,gitSecrets,provider));return}catch(error){throw new HttpError(409,safeError(error))}
+          }
+          respond(res,405,{error:'method not allowed'});return
+        }
+        const repositoryMatch=/^\/repositories\/([^/]+)$/.exec(suffix)
+        if(repositoryMatch){
+          const projectId=decodeURIComponent(repositoryMatch[1]),room=crewState.crew.conversations?.find(c=>c.id===projectId&&c.memberBotIds.length>1)
+          if(!room)throw new HttpError(404,'项目不存在')
+          if(method==='GET'){respond(res,200,{id:projectId,name:room.name,status:await repositoryStatus(await readRepositoryConfig(stateDir,projectId)),providers:Object.values(GIT_PROVIDERS)});return}
+          if(method==='PUT'){
+            const body=await readJsonBody(req)
+            try{const status=await configureProjectRepository(stateDir,projectId,{provider:body?.provider,remoteUrl:body?.remoteUrl,defaultBranch:body?.defaultBranch});respond(res,200,{ok:true,id:projectId,name:room.name,status});return}catch(error){throw new HttpError(400,safeError(error))}
+          }
+          respond(res,405,{error:'method not allowed'});return
         }
         if (method === 'POST' && suffix === '/workspace/reveal') {
           const ws = join(stateDir, 'workspace')
@@ -3688,7 +3756,7 @@ export function apply(ctx, config = {}) {
               '',
               '**第一步，选角色：**',
               '',
-              '[[工程师|调研员|写作官|产品经理|数据分析师|秘书|更多角色]]',
+              '[[工程师|UX/UI 设计师|前端体验工程师|调研员|产品经理|更多角色]]',
               '',
               '选完我会在对话里问你的名字。也可以直接说「叫XX，做YY」一步到位。',
             ].join('\n')
