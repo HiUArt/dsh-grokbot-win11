@@ -26,13 +26,14 @@ test('delayed capture uses a noninteractive background screenshot and honors can
   await assert.rejects(captureScreenshot(root,'chief',{delay:30}),/延时无效/)
  }finally{await rm(root,{recursive:true,force:true})}
 })
-test('Windows capture uses PowerShell and snapshots only selected file',async()=>{
+const decodePS=(args)=>Buffer.from(String(args.at(-1)),'base64').toString('utf16le')
+test('Windows capture uses PowerShell EncodedCommand and snapshots only selected file',async()=>{
  const root=await mkdtemp(join(tmpdir(),'grokbot-win-shot-'))
  try {
   let call
-  const result=await captureScreenshot(root,'chief',{platform:'win32',execute:async(file,args,opts)=>{call={file,args,opts};const script=String(args.at(-1));assert.match(script,/System\.Drawing/);assert.match(script,/CopyFromScreen/);assert.match(script,/ImageFormat\]::Png/);await writeFile(String(script).match(/'([^']+\.png)'/)[1],Buffer.from('win image'))}})
+  const result=await captureScreenshot(root,'chief',{platform:'win32',execute:async(file,args,opts)=>{call={file,args,opts};const script=decodePS(args);assert.match(script,/System\.Drawing/);assert.match(script,/CopyFromScreen/);assert.match(script,/ImageFormat\]::Png/);await writeFile(String(script).match(/'([^']+\.png)'/)[1],Buffer.from('win image'))}})
   assert.match(String(call.file),/powershell\.exe$/i)
-  assert.equal(call.args[0],'-NoProfile');assert.equal(call.opts.windowsHide,true)
+  assert.equal(call.args[0],'-NoProfile');assert.ok(call.args.includes('-EncodedCommand'));assert.equal(call.opts.windowsHide,true)
   const meta=JSON.parse(await readFile(join(root,'artifacts',result.id,'meta.json'),'utf8'))
   assert.equal(meta.kind,'user-screenshot');assert.equal(meta.mime,'image/png')
   assert.equal(await readFile(join(root,'artifacts',result.id,'data','payload'),'utf8'),'win image')
@@ -43,10 +44,10 @@ test('Windows screen mode requests full-screen capture and delay',async()=>{
  const root=await mkdtemp(join(tmpdir(),'grokbot-win-screen-'))
  try{
   let script
-  await captureScreenshot(root,'chief',{platform:'win32',mode:'screen',delay:5,execute:async(_,args)=>{script=String(args.at(-1));await writeFile(String(script).match(/'([^']+\.png)'/)[1],Buffer.from('screen'))}})
+  await captureScreenshot(root,'chief',{platform:'win32',mode:'screen',delay:5,execute:async(_,args)=>{script=decodePS(args);await writeFile(String(script).match(/'([^']+\.png)'/)[1],Buffer.from('screen'))}})
   assert.match(script,/\$bounds = \[System\.Windows\.Forms\.SystemInformation\]::VirtualScreen/)
   assert.match(script,/Start-Sleep -Milliseconds 5000/)
-  assert.match(script,/if \(true\)/)
+  assert.match(script,/if \(\$true\)/)
  }finally{await rm(root,{recursive:true,force:true})}
 })
 test('clipboard import accepts PNG only and stores a conversation-bound attachment',async()=>{

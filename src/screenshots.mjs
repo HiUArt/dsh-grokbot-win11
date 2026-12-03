@@ -13,7 +13,7 @@ const PS_EXE=join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPower
 function windowsCaptureScript(path,mode,delay){
  const psPath=String(path).replace(/'/g,"''")
  const sleepMs=Math.max(0,Number(delay)||0)*1000
- const screenMode=mode==='screen'?'true':'false'
+ const screenMode=mode==='screen'?'$true':'$false'
  return [
   "Add-Type -AssemblyName System.Windows.Forms",
   "Add-Type -AssemblyName System.Drawing",
@@ -68,8 +68,12 @@ export async function captureScreenshot(stateDir,conversationId,{platform=proces
  try {
   await mkdir(root,{recursive:true})
   if(platform==='win32'){
+   // Windows 上向 powershell.exe -Command 传字符串时，命令行解析会剥离其中的引号，
+   // 导致脚本内 $out = '...' 变成裸路径而赋值失败。用 -EncodedCommand (UTF-16LE + base64)
+   // 原样传递脚本，彻底绕开引号解析。
    const script=windowsCaptureScript(path,mode,delay)
-   try {await execute(PS_EXE,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{timeout:120000,signal,windowsHide:true})}
+   const encoded=Buffer.from(script,'utf16le').toString('base64')
+   try {await execute(PS_EXE,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',encoded],{timeout:120000,signal,windowsHide:true})}
    catch {if(signal?.aborted)return {cancelled:true};throw Error('截图未完成。可以重试；若系统拒绝，请在 Windows 隐私设置中允许应用访问屏幕。')}
   }else{
    try {await execute('/usr/sbin/screencapture',[...(mode==='screen'?['-m']:['-i']),'-x',...(delay?['-T',String(delay)]:[]),path],{timeout:120000,signal})}
