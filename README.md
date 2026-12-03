@@ -1,6 +1,6 @@
 # DeepSeekBot · v0.6.1
 
-正式里程碑版，也可供同事小范围试用。已验证宿主为 macOS arm64 的 DSH Desktop 0.8.2；安装包不附带模型额度、API key、聊天记录或项目数据。
+正式里程碑版，也可供同事小范围试用。原版已验证宿主为 macOS arm64 的 DSH Desktop 0.8.2；本 Windows 11 适配版额外完成 Windows 11（10.0.26300）命令执行、Git 凭据、预览服务、文件定位与截图的跨平台改造与自测。安装包不附带模型额度、API key、聊天记录或项目数据。
 
 先阅读 [安装、升级与回退](docs/INSTALL.md) 和 [同事试用手册](docs/USER-GUIDE.md)。技术包名仍为 `dsh-grokbot`，展示名为 DeepSeekBot。
 

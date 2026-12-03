@@ -8,6 +8,7 @@ import {ApprovalRules,approvalRuleCandidate} from './approval-rules.mjs'
 import {assertArchiveRequest,CONTINUITY_RULES} from './project-continuity.mjs'
 import {RETRO_RULES,retrospectiveEvidence,readRetrospectives,publishRetrospective,updateLearning,growthOf,learningPrompt,renderRetrospective} from './retrospective.mjs'
 import {captureScreenshot,importScreenshot} from './screenshots.mjs'
+import {expandHome,shellInvocation,openBrowserInvocation,revealInvocation,probeLocalPort,startPreviewServer} from './platform.mjs'
 import {exactMember, prepareTeam, setupJobId, teamName} from './team-setup.mjs'
 import {recommendRoles} from './team-recommendation.mjs'
 import {GIT_PROVIDERS,configureProjectRepository,listProjectRepositories,publishProjectRepository,readRepositoryConfig,repositoryStatus} from './project-git.mjs'
@@ -519,11 +520,13 @@ export function apply(ctx, config = {}) {
       const { spawn } = require('node:child_process')
       // 权威工作区绑定（P2）：所有本地执行显式 cwd=config.workspace，
       // 相对路径的读写/shell/git 与原生工具、预览指向同一目录
-      const child = spawn('/bin/bash', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], cwd: config?.workspace || undefined })
+      const shell = shellInvocation()
+      const child = spawn(shell.file, [...shell.prefix, command], { stdio: ['ignore', 'pipe', 'pipe'], cwd: config?.workspace || undefined, windowsHide: true })
       let out = '', err = ''
       const timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ ok: false, text: 'exec timeout' }) }, timeoutMs || 30000)
       child.stdout.on('data', (d) => { out += d })
       child.stderr.on('data', (d) => { err += d })
+      child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, text: `exec failed: ${e.message}` }) })
       child.on('close', (code) => {
         clearTimeout(timer)
         if (code === 0) resolve({ ok: true, text: out.trim() })
@@ -536,7 +539,7 @@ export function apply(ctx, config = {}) {
     if (config?.local) return localExec(config, command, timeoutMs)
     return new Promise((resolve) => {
       const { spawn } = require('node:child_process')
-      const keyPath = config.sshKey.replace(/^~/, process.env.HOME || '')
+      const keyPath = expandHome(config.sshKey)
       const args = ['-i', keyPath, '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new']
       if (config.sshJump) args.push('-J', config.sshJump)
       args.push(config.sshUser + '@' + config.sshHost)
@@ -557,6 +560,7 @@ export function apply(ctx, config = {}) {
   const PREVIEW_PORT = 8000
   const NOVNC_PORT = 6080
   let tunnelProc = null
+  let localPreviewProc = null
   let lastVmHttpCheck = 0
   let lastMirrorSync = 0
   function tunnelAlive() {
@@ -566,7 +570,7 @@ export function apply(ctx, config = {}) {
     if (tunnelAlive()) return
     try {
       const { spawn } = require('node:child_process')
-      const keyPath = config.sshKey.replace(/^~/, process.env.HOME || '')
+      const keyPath = expandHome(config.sshKey)
       const args = ['-i', keyPath, '-N',
         '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
         '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new']
@@ -587,14 +591,15 @@ export function apply(ctx, config = {}) {
   async function mirrorWorkspace(config) {
     try {
       const { spawn } = require('node:child_process')
-      const keyPath = config.sshKey.replace(/^~/, process.env.HOME || '')
+      const keyPath = expandHome(config.sshKey)
       const macWorkspace = join(stateDir, 'workspace')
       const sshOpts = `ssh -i ${JSON.stringify(keyPath)} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new${config.sshJump ? ' -J ' + config.sshJump : ''}`
       await new Promise((resolve) => {
         const child = spawn('rsync', ['-az', '-e', sshOpts,
           `${config.sshUser}@${config.sshHost}:${config.workspace || '/home/bot/workspace'}/`, macWorkspace + '/'],
-          { stdio: 'ignore' })
+          { stdio: 'ignore', windowsHide: true })
         const timer = setTimeout(() => child.kill('SIGKILL'), 60000)
+        child.on('error', (e) => { clearTimeout(timer); ctx.logger?.warn?.(`rsync 不可用：${e.message}`); resolve() })
         child.on('close', () => { clearTimeout(timer); resolve() })
       })
     } catch (error) {
@@ -606,13 +611,9 @@ export function apply(ctx, config = {}) {
     if (!config?.enabled) return
     // A3 本地模式：无隧道/镜像/远程拉起（预览 server 也是本机的，按需本地启动）
     if (config.local) {
-      const now0 = Date.now()
-      if (now0 - lastVmHttpCheck > 300_000) {
-        lastVmHttpCheck = now0
-        const probe = await localExec(`curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:${PREVIEW_PORT}/ 2>/dev/null`, 15000).catch(() => ({ ok: false }))
-        if (!(probe.ok && probe.text.includes('200'))) {
-          await localExec(`nohup python3 -m http.server ${PREVIEW_PORT} -d ${config.workspace || '/home/bot/workspace'} >/tmp/ws-http.log 2>&1 & sleep 1`, 15000).catch(() => undefined)
-        }
+      const isUp = await probeLocalPort(PREVIEW_PORT)
+      if (!isUp && (!localPreviewProc || localPreviewProc.exitCode !== null)) {
+        localPreviewProc = startPreviewServer(config.workspace, PREVIEW_PORT, ctx.logger)
       }
       return
     }
@@ -630,6 +631,16 @@ export function apply(ctx, config = {}) {
   // 在 VM 上启动浏览器打开 url：先解析可执行文件再传参（(a||b) --args 是非法 sh 语法），
   // 启动后验证 chromium/chrome 进程（snap 包装器会交接给已有会话后退出，不能按包装器路径 pgrep）
   async function launchVmBrowser(config, url) {
+    if (config?.local) {
+      const open = openBrowserInvocation(url)
+      const child = spawn(open.file, open.args, { stdio: 'ignore', windowsHide: true })
+      const spawned = await new Promise((resolve) => {
+        child.on('error', () => resolve(false))
+        child.on('spawn', () => resolve(true))
+        setTimeout(() => resolve(true), 1000)
+      })
+      return spawned ? { ok: true } : { ok: false, error: '无法打开本地默认浏览器' }
+    }
     const r = await sshExec(config, [
       'BROWSER="$(command -v chromium-browser || command -v chromium || true)"',
       'if [ -z "$BROWSER" ]; then echo NO_BROWSER; exit 3; fi',
@@ -917,7 +928,7 @@ export function apply(ctx, config = {}) {
           const path = `screenshots/${Date.now()}.png`
           const r = await sshExec(c, [
             'command -v scrot >/dev/null 2>&1 || { echo NO_SCROT; exit 3; }',
-            `mkdir -p ${config.workspace || '/home/bot/workspace'}/screenshots && DISPLAY=:99 scrot ${config.workspace || '/home/bot/workspace'}/${path}`,
+            `mkdir -p ${c.workspace || '/home/bot/workspace'}/screenshots && DISPLAY=:99 scrot ${c.workspace || '/home/bot/workspace'}/${path}`,
             `[ -s /home/bot/workspace/${path} ] && echo SHOT_OK || echo SHOT_EMPTY`,
           ].join('\n'), 25000)
           if (r.ok && r.text.includes('SHOT_OK')) {
@@ -3612,7 +3623,8 @@ export function apply(ctx, config = {}) {
             const rootReal = await realpath(meta.workspaceRoot || join(stateDir, 'workspace')).catch(() => null)
             const real = await realpath(meta.sourcePath).catch(() => null)
             if (!real || !isInsideRoot(rootReal, real)) throw new HttpError(409, '源文件已不在交付时的工作区')
-            await new Promise((ok, err) => spawn('open', ['-R', real], { stdio: 'ignore' }).on('exit', (code) => code === 0 ? ok() : err(new Error(`open exited ${code}`))))
+            const reveal = revealInvocation(real)
+            await new Promise((ok, err) => spawn(reveal.file, reveal.args, { stdio: 'ignore', windowsHide: true }).on('exit', (code) => code === 0 ? ok() : err(new Error(`reveal exited ${code}`))))
             respond(res, 200, { ok: true, path: real }); return
           }
           respond(res, 405, { error: 'method not allowed' }); return
@@ -4228,6 +4240,7 @@ export function apply(ctx, config = {}) {
     watcher?.close()
     chatHandles.clear()
     try { tunnelProc?.kill() } catch { /* 已退出 */ }
+    try { localPreviewProc?.kill() } catch { /* 已退出 */ }
     await Promise.allSettled([...activeSessions].map(session => session.dispose()))
   }, 'grokbot: shutdown')
 }

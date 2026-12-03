@@ -1,8 +1,8 @@
-import {chmod,mkdir,mkdtemp,readFile,readdir,rm,writeFile,rename,stat} from 'node:fs/promises'
+import {mkdir,readFile,readdir,rename,stat,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {tmpdir} from 'node:os'
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
+import {createGitAskpass} from './platform.mjs'
 
 export const GIT_PROVIDERS={
  local:{id:'local',name:'仅本地',description:'离线版本、分支与回滚，不上传'},
@@ -32,12 +32,8 @@ function sensitiveTrackedPath(path){
 }
 
 async function withAskpass(token,username,run){
- const dir=await mkdtemp(join(tmpdir(),'dsh-git-askpass-')),path=join(dir,'askpass.sh')
- try{
-  await writeFile(path,`#!/bin/sh\ncase "$1" in\n  *Username*) printf '%s\\n' "$DSH_GIT_USERNAME" ;;\n  *Password*) printf '%s\\n' "$DSH_GIT_TOKEN" ;;\n  *) exit 1 ;;\nesac\n`,{mode:0o700})
-  await chmod(path,0o700)
-  return await run({GIT_ASKPASS:path,GIT_ASKPASS_REQUIRE:'force',DSH_GIT_TOKEN:token,DSH_GIT_USERNAME:username})
- }finally{await rm(dir,{recursive:true,force:true})}
+ const askpass=await createGitAskpass(token,username)
+ try{return await run(askpass.env)}finally{await askpass.cleanup()}
 }
 function safeRemote(value){
  const url=String(value||'').trim()

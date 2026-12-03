@@ -1,6 +1,6 @@
 # 安装、升级与回退
 
-适用 DeepSeekBot 0.6.1。本插件不是独立应用；本版验证宿主为 DSH Desktop 0.8.2 / macOS arm64（内置 `dsh-base`、`dsh-web-app` 0.1.2-rc.1）。Windows、Linux和其他宿主版本尚未完成本版实机验收。源码构建需要 Node.js 22+ 和 pnpm；安装预编译包无需构建。
+适用 DeepSeekBot 0.6.1。本插件不是独立应用；原版验证宿主为 DSH Desktop 0.8.2 / macOS arm64（内置 `dsh-base`、`dsh-web-app` 0.1.2-rc.1）。本 Windows 11 适配版在 Windows 11（10.0.26300）上完成命令执行、Git 凭据、文件定位、预览服务、截图的跨平台改造与自测；Linux 与其他宿主版本尚未完成实机验收。源码构建需要 Node.js 22+ 和 pnpm；安装预编译包无需构建，也不需要 Python、rsync 或 Git Bash。
 
 ## 安装
 
@@ -11,6 +11,17 @@
 ```sh
 shasum -a 256 -c SHA256SUMS
 dsh plugin --profile web add ./dsh-grokbot-0.6.1.tgz
+```
+
+Windows 11 上可用 PowerShell 校验校验和（把下载目录作为当前目录）：
+
+```powershell
+Get-Content SHA256SUMS | ForEach-Object {
+  $expected, $name = $_ -split '\s+', 2
+  $actual = (Get-FileHash -Algorithm SHA256 $name).Hash.ToLower()
+  if ($actual -eq $expected) { "OK $name" } else { "FAIL $name" }
+}
+dsh plugin --profile web add .\dsh-grokbot-0.6.1.tgz
 ```
 
 若找不到dsh，先配置宿主CLI并运行 `dsh plugin --help`；不要在未知运行时目录执行npm install。使用其他profile时替换web参数。
