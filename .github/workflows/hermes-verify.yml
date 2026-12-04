@@ -11,6 +11,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         node-version: [22.x, 24.x]
     steps:
@@ -26,7 +27,7 @@ jobs:
         run: npm install -g pnpm
 
       - name: Install deps
-        run: pnpm install --no-audit --no-fund
+        run: pnpm install
 
       - name: Lint (batch node --check all src/*.mjs)
         run: npm run lint
