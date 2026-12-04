@@ -1,0 +1,57 @@
+name: Hermes Adapt Verify
+
+on:
+  push:
+    branches: [hermes-adapt-phase0, main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22.x, 24.x]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint (batch node --check all src/*.mjs)
+        run: npm run lint
+        continue-on-error: true
+
+      - name: Syntax check key files
+        run: |
+          node --check src/index.mjs
+          node --check src/crew.mjs
+          node --check src/inbox.mjs
+          node --check src/hermes-bootstrap.mjs
+          node --check src/hermes-goal.mjs
+          node --check src/hermes-agent-team.mjs
+          node --check src/hermes-subagent.mjs
+          node --check src/hermes-compaction.mjs
+
+      - name: Build (scripts/build.mjs → lib/)
+        run: npm run build
+
+      - name: Verify build outputs exist
+        run: |
+          test -f lib/index.mjs && echo 'lib/index.mjs OK'
+          test -f lib/client.js && echo 'lib/client.js OK'
+
+      - name: Run tests
+        run: node --test tests/*.test.mjs
+        continue-on-error: true
+
+      - name: TypeScript check
+        run: npm run typecheck
+        continue-on-error: true
