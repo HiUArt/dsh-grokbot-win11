@@ -8,8 +8,13 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowJs": true,
-    "checkJs": false,
-    "types": ["react", "react-dom"]
+    "checkJs": true,
+    "types": ["node", "react", "react-dom"]
   },
-  "include": ["src/client/**/*.ts", "src/client/**/*.tsx"]
+  "include": [
+    "src/client/**/*.ts",
+    "src/client/**/*.tsx",
+    "src/**/*.d.ts",
+    "src/hermes-*.mjs"
+  ]
 }
