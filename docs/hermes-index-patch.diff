@@ -1,0 +1,33 @@
+--- a/src/index.mjs
++++ b/src/index.mjs
+@@ -1,6 +1,7 @@
+ // DeepSeekBot v0.6.1 — DSH Desktop / Hermes 适配版
++import { HERMES_INJECT, mergeInject, bootstrapHermes, hermesMigrateCrew } from './hermes-bootstrap.mjs'
+ import { openSessionHandle } from './session-handle.mjs'
+ import { rememberFact, memoryPrompt } from './bot-memory.mjs'
+ import { currentProjectEvidence, registerProjectEvidence } from './project-evidence.mjs'
+ import { syncExternalReviews, readExternalReviews, decideExternalReview } from './external-review.mjs'
+@@ -44,7 +45,7 @@
+ const JSON_HEADERS = {
+   'content-type': 'application/json; charset=utf-8',
+   'cache-control': 'no-store',
+ }
+ 
+-export const inject = ['agents', 'webServer', 'agentDefaultModel', 'llm']
++export const inject = mergeInject(['agents', 'webServer', 'agentDefaultModel', 'llm'])
+ 
+ const nowIso = () => new Date().toISOString()
+ const safeError = (error) => (error instanceof Error ? error.message : String(error))
+ 
+@@ -680,6 +681,11 @@
+ 
+   // 加载 crew 状态（原来的 loadOrCreateCrew 位置）
+   crewState.crew = loadOrCreateCrew()
++  // Hermes crew schema 自动迁移（旧 schema → 新 schema）
++  crewState.crew = hermesMigrateCrew(crewState.crew)
++  // Hermes bootstrap：subagent 冷恢复 + ctx.hermes 注入 + 钩子注册
++  ctx.effect(() => { void bootstrapHermes(ctx) }, 'grokbot:hermes-boot')
+ 
+   // 启动 inbox scanner（原来的 rescanTimer 位置）
+   const rescanTimer = setInterval(() => void scan(), 5000)
+ 
